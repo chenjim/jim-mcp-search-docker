@@ -164,7 +164,7 @@ X-API-Key: <token>
 | `TAVILY_API_KEY` | Tavily API key |
 | `PARALLEL_API_KEY` | Parallel AI API key（`https://platform.parallel.ai/`），用于 Search 与 Extract 抓取 |
 | `PARALLEL_SEARCH_MODE` | Parallel 搜索模式 `turbo`/`fast`/`basic`/`advanced`，默认 `fast` |
-| `BAIDU_API_KEY` | 百度千帆 AI 搜索 API key（`https://console.bce.baidu.com/qianfan/`），每日免费 100 次；只取搜索结果时 provider 不传 `model` |
+| `BAIDU_API_KEY` | 百度千帆 AI 搜索 API key（`https://console.bce.baidu.com/qianfan/`），赠送额度 50 次/天、3 QPS；只取搜索结果时 provider 不传 `model` |
 | `DEEPSEEK_API_KEY` | DeepSeek 独立 Search / Fetch API key（`https://platform.deepseek.com/api_keys`），$0.75/1000 次成功请求，失败与空结果不计费 |
 | `JIM_SEARCH_FALLBACK_PROVIDERS` | 兜底源，逗号分隔，compose 默认 `deepseek`（代码默认空）；主链全失败后才调用，排在 DuckDuckGo 之前 |
 | `JIM_SEARCH_LOG_DIR` | 结构化请求日志目录；容器内固定 `/app/logs`（宿主 `./logs`），留空关闭 |

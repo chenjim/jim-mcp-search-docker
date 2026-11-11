@@ -19,7 +19,7 @@ BRAVE_API_KEY: Optional[str] = _get_env("BRAVE_API_KEY")
 FIRECRAWL_API_KEY: Optional[str] = _get_env("FIRECRAWL_API_KEY")
 TAVILY_API_KEY: Optional[str] = _get_env("TAVILY_API_KEY")
 PARALLEL_API_KEY: Optional[str] = _get_env("PARALLEL_API_KEY")
-# 百度千帆「智能搜索生成」（每日免费 100 次，超出 0.036 元/次）
+# 百度千帆「智能搜索生成」：控制台显示赠送额度 50 次/天、3 QPS（超出 0.036 元/次）
 BAIDU_API_KEY: Optional[str] = _get_env("BAIDU_API_KEY")
 # DeepSeek 独立 Search/Fetch API（$0.75/1000 次成功请求，失败/空结果不计费）
 DEEPSEEK_API_KEY: Optional[str] = _get_env("DEEPSEEK_API_KEY")
