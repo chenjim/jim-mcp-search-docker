@@ -9,7 +9,7 @@ from src.providers import SearchResult, ProviderError, classify_error
 
 logger = logging.getLogger(__name__)
 
-SEARCH_ENDPOINT = "https://api.firecrawl.dev/v1/search"
+SEARCH_ENDPOINT = "https://api.firecrawl.dev/v2/search"
 
 
 def search(query: str, count: int = 10, freshness: Optional[str] = None) -> List[SearchResult]:
@@ -25,7 +25,6 @@ def search(query: str, count: int = 10, freshness: Optional[str] = None) -> List
     payload = {
         "query": query,
         "limit": min(count, 20),
-        "scrapeOptions": {"formats": ["markdown"]},
     }
 
     try:
@@ -48,12 +47,15 @@ def search(query: str, count: int = 10, freshness: Optional[str] = None) -> List
         logger.warning("Firecrawl search failed: %s", error)
         raise ProviderError("firecrawl", error)
 
-    for item in data.get("data", []):
+    # v2 把结果按来源分组到 data.web；兼容个别网关仍返回 v1 的数组形态。
+    payload = data.get("data") or {}
+    items = payload.get("web", []) if isinstance(payload, dict) else payload
+    for item in items:
         results.append(
             SearchResult(
                 title=item.get("title", "").strip(),
                 url=item.get("url", "").strip(),
-                snippet=item.get("markdown", "").strip()[:500] or None,
+                snippet=(item.get("description") or "").strip()[:500] or None,
             )
         )
     logger.info("Firecrawl returned %d results", len(results))

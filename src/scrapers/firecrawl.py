@@ -9,7 +9,7 @@ from src.scrapers import ScrapeResult
 
 logger = logging.getLogger(__name__)
 
-SCRAPE_ENDPOINT = "https://api.firecrawl.dev/v1/scrape"
+SCRAPE_ENDPOINT = "https://api.firecrawl.dev/v2/scrape"
 
 
 def scrape(url: str) -> ScrapeResult:
