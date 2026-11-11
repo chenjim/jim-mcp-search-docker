@@ -16,7 +16,7 @@ def search(query: str, count: int = 10, freshness: Optional[str] = None) -> List
         logger.info("TAVILY_API_KEY not configured, skipping Tavily search")
         return []
 
-    client = TavilyClient(api_key=config.TAVILY_API_KEY)
+    client = TavilyClient(api_key=config.TAVILY_API_KEY, timeout=config.SEARCH_TIMEOUT)
 
     FRESHNESS_MAP = {"pd": "day", "pw": "week", "pm": "month", "py": "year"}
     time_range = FRESHNESS_MAP.get(freshness) if freshness else None
