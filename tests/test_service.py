@@ -8,9 +8,17 @@ from src.scrapers import direct as direct_scraper
 
 
 @pytest.fixture(autouse=True)
-def _no_deepseek_by_default(monkeypatch):
-    """默认关掉 DeepSeek：其余用例不应因为本机存在 key 而发真实请求。"""
-    monkeypatch.setattr(config, "DEEPSEEK_API_KEY", None)
+def _no_external_providers_by_default(monkeypatch):
+    """默认清掉所有外部服务 key，避免本机环境让单元测试发真实请求。"""
+    for attr in (
+        "BRAVE_API_KEY",
+        "FIRECRAWL_API_KEY",
+        "TAVILY_API_KEY",
+        "PARALLEL_API_KEY",
+        "BAIDU_API_KEY",
+        "DEEPSEEK_API_KEY",
+    ):
+        monkeypatch.setattr(config, attr, None)
 
 
 def _provider(name, results):
@@ -42,6 +50,28 @@ def test_search_falls_back_to_next_provider(monkeypatch):
     out = service.search("q")
     assert out["search_chain_used"] == ["tavily"]
     assert out["results"][0]["url"] == "https://t.com"
+
+
+def test_search_falls_back_when_provider_returns_only_empty_urls(monkeypatch):
+    chain = [
+        _provider("brave", [SearchResult(title="invalid", url="")]),
+        _provider("tavily", [SearchResult(title="T", url="https://t.com")]),
+    ]
+    monkeypatch.setattr(service, "_provider_chain", lambda query=None: chain)
+
+    out = service.search("q")
+    assert out["search_chain_used"] == ["tavily"]
+    assert out["results"][0]["url"] == "https://t.com"
+
+
+def test_search_raises_when_all_results_have_empty_urls(monkeypatch):
+    monkeypatch.setattr(
+        service,
+        "_provider_chain",
+        lambda query=None: [_provider("brave", [SearchResult(title="invalid", url="")])],
+    )
+    with pytest.raises(service.SearchError):
+        service.search("q")
 
 
 def test_search_raises_when_all_fail(monkeypatch):

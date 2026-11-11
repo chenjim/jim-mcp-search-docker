@@ -192,6 +192,11 @@ def _provider_chain(query: Optional[str] = None):
     if config.ROUTING_ENABLED and query:
         route = routing.classify(query)
         routed = [name for name in routing.providers_for(query) if _is_available(name)]
+        setting = (config.SEARCH_PROVIDER_ORDER or "random").strip().lower()
+        if setting not in ("random", "sequential"):
+            # 显式列表和 shuffle 同时是白名单：路由只调整名单内优先级。
+            allowed = set(base)
+            routed = [name for name in routed if name in allowed]
         names = routed + [name for name in base if name not in routed]
     else:
         names = list(base)
@@ -254,11 +259,12 @@ def search(query: str, top: int = 10, freshness: Optional[str] = None) -> dict:
                 "count": len(results),
             }
         )
-        if results:
-            raw_results = results
+        usable_results = [r for r in results if normalize_url(r.url)]
+        if usable_results:
+            raw_results = usable_results
             search_chain_used.append(name)
             break
-        logger.info("Provider %s returned no results", name)
+        logger.info("Provider %s returned no usable results", name)
 
     # Deduplicate by normalized URL and trim to top
     seen: set[str] = set()
@@ -291,7 +297,7 @@ def search(query: str, top: int = 10, freshness: Optional[str] = None) -> dict:
         entry["error"] = last_error or "All search providers returned no results"
     recorder.record("search", entry)
 
-    if not raw_results:
+    if not results_out:
         raise SearchError(
             f"All search providers failed or returned no results. Last error: {last_error}"
         )

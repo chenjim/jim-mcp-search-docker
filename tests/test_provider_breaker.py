@@ -149,7 +149,7 @@ def test_fallback_not_duplicated_when_named_in_chain(monkeypatch):
 def test_routing_puts_deepseek_first_for_chinese_policy(monkeypatch):
     _set_keys(monkeypatch, **ALL_KEYS, DEEPSEEK_API_KEY="k", BAIDU_API_KEY="k")
     monkeypatch.setattr(config, "ROUTING_ENABLED", True)
-    monkeypatch.setattr(config, "SEARCH_PROVIDER_ORDER", "shuffle:brave,tavily,parallel,baidu")
+    monkeypatch.setattr(config, "SEARCH_PROVIDER_ORDER", "shuffle:brave,tavily,parallel,baidu,deepseek")
     names = [n for n, _ in service._provider_chain("个人养老金 缴费上限 政策")]
     assert names[:2] == ["deepseek", "baidu"]
 
@@ -176,4 +176,16 @@ def test_routing_off_keeps_configured_order(monkeypatch):
     monkeypatch.setattr(config, "SEARCH_PROVIDER_ORDER", "brave,tavily")
     names = [n for n, _ in service._provider_chain("个人养老金 缴费上限 政策")]
     assert names[:2] == ["brave", "tavily"]
+    assert "deepseek" not in names
+
+
+def test_routing_respects_shuffle_membership(monkeypatch):
+    _set_keys(monkeypatch, **ALL_KEYS, DEEPSEEK_API_KEY="k", BAIDU_API_KEY="k")
+    monkeypatch.setattr(config, "ROUTING_ENABLED", True)
+    monkeypatch.setattr(config, "SEARCH_PROVIDER_ORDER", "shuffle:brave,tavily")
+    monkeypatch.setattr(config, "FALLBACK_PROVIDERS", [])
+
+    names = [n for n, _ in service._provider_chain("PostgreSQL 18 release notes")]
+    assert set(names) == {"brave", "tavily", "duckduckgo"}
+    assert "parallel" not in names
     assert "deepseek" not in names

@@ -2,7 +2,7 @@
 
 统一的 Web 搜索 + 网页抓取服务，同时提供 HTTP API 与 MCP（Streamable HTTP）。
 
-搜索源的选择分两层：**先按查询类型路由，再按配置顺序补齐/兜底**。
+搜索源的选择分两层：**先按查询类型路由，再按配置顺序补齐/兜底**。显式列表与 `shuffle:` 同时限定路由可使用的成员。
 
 ### ① 按类型路由（默认开启，`JIM_SEARCH_ROUTING=true`）
 
@@ -20,9 +20,11 @@
 
 - `random`（compose 默认）：Brave / Firecrawl / Tavily / Parallel / Baidu 每次随机打散，均衡免费额度
 - `sequential`：固定 Brave → Firecrawl → Tavily → Parallel → Baidu
-- 逗号列表（如 `brave,tavily,parallel,baidu,deepseek`）：严格按列出顺序，未列出的源不参与
+- 逗号列表（如 `brave,tavily,parallel,baidu,deepseek`）：按列出顺序补齐，未列出的源不参与
 - `shuffle:<列表>`（如 `shuffle:brave,tavily,parallel,baidu`）：成员仅限列出的源，次序每次请求随机——
   用于「指定成员内均衡免费额度、但要把某个源（如 firecrawl）排除在搜索外」的场景
+
+开启类型路由时，也只在这两类名单内调整优先级，不会加入未列出的路由源；独立兜底源与 DuckDuckGo 除外。
 
 DuckDuckGo 始终最后兜底（除非在显式列表中点名）。`random` / `sequential` 会跳过**未配置 key**或**当天额度/鉴权失败（熔断至次日 00:00）**的源；显式列表与 `shuffle:` 不跳过，按点名顺序照试。DuckDuckGo 直接请求 `html.duckduckgo.com`（无需 key），短时间内高频会拿到 202 反爬页——触发后 5 分钟内自动跳过，不熔断到次日。
 
