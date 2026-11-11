@@ -189,3 +189,21 @@ def test_routing_respects_shuffle_membership(monkeypatch):
     assert set(names) == {"brave", "tavily", "duckduckgo"}
     assert "parallel" not in names
     assert "deepseek" not in names
+
+
+def test_tavily_drawn_first_falls_back_to_brave_without_key(monkeypatch):
+    """抽中 Tavily 但没配 key（或已熔断）时，_is_available 过滤后由 Brave 打头。"""
+    _set_keys(monkeypatch, **{**ALL_KEYS, "TAVILY_API_KEY": None})
+    monkeypatch.setattr(config, "ROUTING_ENABLED", True)
+    monkeypatch.setattr(config, "SEARCH_PROVIDER_ORDER", "random")
+    monkeypatch.setattr(config, "FALLBACK_PROVIDERS", [])
+    monkeypatch.setattr(
+        service.routing,
+        "providers_for",
+        lambda query, rng=None: ["tavily", "brave", "parallel", "deepseek"],
+    )
+
+    names = [n for n, _ in service._provider_chain("what happened in ai last week")]
+    assert names[0] == "brave"
+    assert "tavily" not in names
+

@@ -37,3 +37,23 @@ def test_route_members_are_known_providers():
     for name, members in routing.ROUTES.items():
         assert members, name
         assert set(members) <= known, name
+
+
+def test_english_primary_splits_brave_and_tavily_at_three_to_one():
+    picks = [
+        routing.providers_for("what happened in ai last week", rng=lambda v=i / 10000: v)[0]
+        for i in range(10000)
+    ]
+    assert picks.count("tavily") == 2500
+    assert picks.count("brave") == 7500
+
+
+@pytest.mark.parametrize("query", ["what happened in ai last week", "best budget mechanical keyboard 2026 review"])
+def test_tavily_primary_keeps_other_members_in_order(query):
+    assert routing.providers_for(query, rng=lambda: 0.99) == ["tavily", "brave", "parallel", "deepseek"]
+
+
+def test_non_english_routes_ignore_primary_weights():
+    assert routing.providers_for("个人养老金 政策", rng=lambda: 0.99)[0] == "deepseek"
+    assert routing.providers_for("PostgreSQL 18 release notes", rng=lambda: 0.99)[0] == "parallel"
+

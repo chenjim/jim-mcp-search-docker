@@ -14,7 +14,9 @@
 | 中文时效数据（统计 / 同比） | Parallel → Tavily | 统计局原发布页 |
 | 中文技术 / 社区 / 百科 | 百度 → Brave | 知乎、CSDN、百科 |
 | 英文官方文档 / API / 规格 | Parallel → Brave | 官网首屏命中 |
-| 英文评测 / 购物 / 新闻 | Brave → Tavily | RTINGS / PCMag 类实测站 |
+| 英文评测 / 购物 / 新闻 | Brave → Tavily（3:1 抽签） | RTINGS / PCMag 类实测站 |
+
+英文默认与英文评测两类的链首不固定：每次请求按 3:1 在 Brave 与 Tavily 之间抽取（`src/routing.py` 的 `PRIMARY_WEIGHTS`）。理由是 Brave 快但索引偏社区，Tavily 慢一倍却与 Brave 仅 0.13 重合；分 1/4 流量给 Tavily，兼顾互补覆盖与平均延迟。抽中而该源无 key 或当天已熔断时，自动落到另一位。
 
 分类失败、或把 `JIM_SEARCH_ROUTING` 设为 `false` 时，按 `JIM_SEARCH_PROVIDER_ORDER` 的顺序补齐与兜底：
 
