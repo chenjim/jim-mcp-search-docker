@@ -1,5 +1,6 @@
 """Parallel AI Extract API scraper (full page markdown, consumes credits)."""
 import logging
+from typing import Optional
 
 import requests
 
@@ -11,18 +12,21 @@ logger = logging.getLogger(__name__)
 EXTRACT_ENDPOINT = "https://api.parallel.ai/v1/extract"
 
 
-def scrape(url: str) -> ScrapeResult:
+def scrape(url: str, max_chars: Optional[int] = None) -> ScrapeResult:
     """Extract full page markdown via Parallel Extract.
 
     ``full_content`` is off by default on the API, so it is enabled explicitly
-    and capped at ``MAX_CHARS`` to avoid oversized responses.
+    and capped at the request's character limit to avoid oversized responses.
     """
     if not config.PARALLEL_API_KEY:
         return ScrapeResult(markdown=None, source="parallel", error="PARALLEL_API_KEY not configured")
 
+    limit = config.MAX_CHARS if max_chars is None else max(0, int(max_chars))
     full_content: object = True
-    if config.MAX_CHARS > 0:
-        full_content = {"max_chars_per_result": config.MAX_CHARS}
+    if limit > 0:
+        # 上游至少保留质量校验所需长度，最终仍由 service 按请求值截断。
+        fetch_limit = max(limit, config.MIN_CONTENT_LENGTH)
+        full_content = {"max_chars_per_result": fetch_limit}
 
     headers = {
         "Content-Type": "application/json",

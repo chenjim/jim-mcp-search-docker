@@ -294,7 +294,7 @@ def test_scrape_one_prefers_deepseek_after_jina(monkeypatch):
     monkeypatch.setattr(config, "DEEPSEEK_API_KEY", "test-key")
     parallel_called = False
 
-    def fake_parallel(url):
+    def fake_parallel(url, max_chars=None):
         nonlocal parallel_called
         parallel_called = True
         return ScrapeResult(markdown="parallel", source="parallel")

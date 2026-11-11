@@ -369,7 +369,10 @@ def scrape_one(url: str, max_chars: Optional[int] = None) -> ScrapeResult:
         logger.info("Cookie direct scrape missed for %s: %s", url, result.error)
 
     for scraper in (jina_scraper, deepseek_scraper, parallel_scraper, firecrawl_scraper):
-        result = scraper.scrape(url)
+        if scraper is parallel_scraper:
+            result = scraper.scrape(url, max_chars=max_chars)
+        else:
+            result = scraper.scrape(url)
         if result.markdown and not _is_blocked(result.markdown):
             return _finish(result, max_chars)
         logger.info("Scraper %s skipped for %s: %s", result.source, url, result.error)
