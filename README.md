@@ -94,7 +94,7 @@ curl -G "http://127.0.0.1:17492/search" \
 curl -X POST "http://127.0.0.1:17492/scrape" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"urls": ["https://example.com/a", "https://example.com/b"]}'
+  -d '{"urls": ["https://docs.firecrawl.dev/introduction", "https://github.com/firecrawl/firecrawl"]}'
 ```
 
 `GET /search` 参数：
