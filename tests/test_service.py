@@ -243,6 +243,128 @@ def test_direct_marks_antibot_page_as_failed(monkeypatch):
     assert result.error == "Blocked by anti-scraping page"
 
 
+def test_scrape_one_prefers_local_main_content(monkeypatch):
+    jina_called = False
+
+    def fake_jina(url):
+        nonlocal jina_called
+        jina_called = True
+        return ScrapeResult(markdown="jina body", source="jina")
+
+    monkeypatch.setattr(
+        service.local_scraper, "scrape",
+        lambda url, cookie="", referer="": ScrapeResult(markdown="main body", source="local"),
+    )
+    monkeypatch.setattr(service.jina_scraper, "scrape", fake_jina)
+
+    result = service.scrape_one("https://a.com")
+
+    assert result.source == "local"
+    assert result.markdown == "main body"
+    assert not jina_called
+
+
+def test_scrape_one_falls_back_to_jina_when_local_is_short(monkeypatch):
+    monkeypatch.setattr(
+        service.local_scraper, "scrape",
+        lambda url, cookie="", referer="": ScrapeResult(
+            markdown=None, source="local", error="Content too short (0 chars)"
+        ),
+    )
+    monkeypatch.setattr(
+        service.jina_scraper, "scrape",
+        lambda url: ScrapeResult(markdown="jina body", source="jina"),
+    )
+
+    result = service.scrape_one("https://a.com")
+
+    assert result.source == "jina"
+    assert result.markdown == "jina body"
+
+
+def test_scrape_one_skips_local_for_jina_only_domain(monkeypatch):
+    monkeypatch.setattr(config, "JINA_ONLY_DOMAINS", ["zhihu.com"])
+    local_calls = []
+
+    def fake_local(url, **kwargs):
+        local_calls.append(url)
+        return ScrapeResult(markdown="local body", source="local")
+
+    monkeypatch.setattr(service.local_scraper, "scrape", fake_local)
+    monkeypatch.setattr(
+        service.jina_scraper, "scrape",
+        lambda url: ScrapeResult(markdown="jina body", source="jina"),
+    )
+
+    result = service.scrape_one("https://zhuanlan.zhihu.com/p/1")
+
+    assert result.source == "jina"
+    assert local_calls == []
+
+
+def test_scrape_one_cookie_local_miss_falls_back_to_direct(monkeypatch):
+    monkeypatch.setattr(config, "COOKIE_MAP", {"a.com": "a"})
+    monkeypatch.setattr(config, "COOKIE_FIRST", True)
+    monkeypatch.setattr(service.cookies, "load_cookie", lambda name: "sid=1")
+    monkeypatch.setattr(
+        service.local_scraper, "scrape",
+        lambda url, cookie="", referer="": ScrapeResult(
+            markdown=None, source="local", error="Content too short (0 chars)"
+        ),
+    )
+    seen = {}
+
+    def fake_direct(url, cookie="", referer=""):
+        seen["cookie"] = cookie
+        seen["referer"] = referer
+        return ScrapeResult(markdown="direct body", source="direct")
+
+    monkeypatch.setattr(service.direct_scraper, "scrape", fake_direct)
+    jina_called = False
+
+    def fake_jina(url):
+        nonlocal jina_called
+        jina_called = True
+        return ScrapeResult(markdown="jina body", source="jina")
+
+    monkeypatch.setattr(service.jina_scraper, "scrape", fake_jina)
+
+    result = service.scrape_one("https://a.com/post")
+
+    assert result.source == "direct"
+    assert result.markdown == "direct body"
+    assert seen["cookie"] == "sid=1"
+    assert seen["referer"] == "https://a.com/"
+    assert not jina_called
+
+
+def test_scrape_one_jina_only_beats_cookie_channel(monkeypatch):
+    monkeypatch.setattr(config, "JINA_ONLY_DOMAINS", ["zhihu.com"])
+    monkeypatch.setattr(config, "COOKIE_MAP", {"zhihu.com": "zhihu"})
+    monkeypatch.setattr(config, "COOKIE_FIRST", True)
+    monkeypatch.setattr(service.cookies, "load_cookie", lambda name: "sid=1")
+    calls = []
+
+    def fake_cheap(name):
+        def _fn(url, **kwargs):
+            calls.append(name)
+            return ScrapeResult(markdown=None, source=name, error="short")
+
+        return _fn
+
+    monkeypatch.setattr(service.local_scraper, "scrape", fake_cheap("local"))
+    monkeypatch.setattr(service.direct_scraper, "scrape", fake_cheap("direct"))
+    monkeypatch.setattr(
+        service.jina_scraper, "scrape",
+        lambda url: ScrapeResult(markdown="jina body", source="jina"),
+    )
+
+    result = service.scrape_one("https://zhuanlan.zhihu.com/p/1")
+
+    assert result.source == "jina"
+    assert calls == []
+
+
 def test_search_records_query_attempts_and_results(monkeypatch):
     captured = []
     monkeypatch.setattr(

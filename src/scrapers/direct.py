@@ -72,7 +72,7 @@ def looks_blocked(text: str) -> bool:
     return any(marker in text for marker in BLOCKED_MARKERS)
 
 
-def _is_auth_wall(final_url: str, html_text: str) -> bool:
+def is_auth_wall(final_url: str, html_text: str) -> bool:
     """Cookie 过期时站点常返回 200 + 登录页，长度还超过阈值，需单独识别。"""
     host = (urlparse(final_url).hostname or "").lower()
     if any(host.startswith(prefix) for prefix in AUTH_WALL_HOST_PREFIXES):
@@ -103,7 +103,7 @@ def scrape(url: str, cookie: str = "", referer: str = "") -> ScrapeResult:
         logger.warning("Direct scrape failed for %s: %s", url, exc)
         return ScrapeResult(markdown=None, source="direct", error=str(exc))
 
-    if _is_auth_wall(resp.url, text):
+    if is_auth_wall(resp.url, text):
         host = urlparse(resp.url).hostname
         logger.warning("Direct scrape hit login wall for %s -> %s", url, host)
         return ScrapeResult(

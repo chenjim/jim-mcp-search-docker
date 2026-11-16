@@ -6,3 +6,6 @@ pydantic>=2.7.0
 tzdata>=2024.1
 mcp>=1.27,<2
 pytest>=8.0.0
+# 本地正文抽取（trafilatura 依赖 lxml；lxml 6 起 html.clean 拆成独立包）
+trafilatura>=2.3,<3
+lxml_html_clean>=0.4

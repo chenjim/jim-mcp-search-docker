@@ -26,6 +26,7 @@ from src.providers import (
 )
 from src.scrapers import ScrapeResult
 from src.scrapers import (
+    local as local_scraper,
     jina as jina_scraper,
     deepseek as deepseek_scraper,
     parallel as parallel_scraper,
@@ -347,9 +348,11 @@ def scrape_one(url: str, max_chars: Optional[int] = None) -> ScrapeResult:
 
     通道选择：
     - 微信域名 → direct 专用通道（jina/Firecrawl 都拿不到微信正文）
-    - 配了 cookie 的域名 → 优先带 cookie 直连（快且省 jina/付费额度），失败再走常规链路
-    - JINA_ONLY_DOMAINS（默认 zhihu.com）→ 跳过 direct，直连注定过不了 JS 挑战
-    - 其余 → jina → DeepSeek Fetch → Parallel → Firecrawl → direct 兜底
+    - JINA_ONLY_DOMAINS（默认 zhihu.com）→ 跳过本地抽取与 direct，直连注定过不了 JS 挑战
+    - 配了 cookie 的域名 → 优先带 cookie 的本地正文抽取；抽不出正文（论坛/列表页）再带 cookie 直连
+    - 其余 → 本地 HTML 正文抽取（trafilatura，丢掉 header/footer/nav）
+    - 便宜通道失败、过短或命中反爬 → jina → DeepSeek Fetch → Parallel → Firecrawl 兜底
+    - 非 cookie 域名最后还有 direct 整页兜底
 
     反爬/占位页内容（短壳页命中特征词）会被判失败并继续 fallback。
     """
@@ -357,16 +360,25 @@ def scrape_one(url: str, max_chars: Optional[int] = None) -> ScrapeResult:
         return _finish(direct_scraper.scrape(url), max_chars)
 
     jina_only = cookies.matches_domain(url, config.JINA_ONLY_DOMAINS)
-    cookie_name = cookies.cookie_name_for(url, config.COOKIE_MAP)
+    cookie_name = "" if jina_only else cookies.cookie_name_for(url, config.COOKIE_MAP)
     cookie = cookies.load_cookie(cookie_name) if cookie_name else ""
-    direct_tried = False
+    cheap_tried = False
 
     if cookie and config.COOKIE_FIRST:
-        direct_tried = True
-        result = direct_scraper.scrape(url, cookie=cookie, referer=cookies.referer_for(url))
+        cheap_tried = True
+        referer = cookies.referer_for(url)
+        # trafilatura 只擅长文章页；论坛/列表页抽不出正文时退回旧的整页去标签，
+        # 避免 cookie 通道在非文章页上直接白丢，落到 jina 烧额度。
+        for scraper in (local_scraper, direct_scraper):
+            result = scraper.scrape(url, cookie=cookie, referer=referer)
+            if result.markdown and not _is_blocked(result.markdown):
+                return _finish(result, max_chars)
+            logger.info("Cookie %s scrape missed for %s: %s", result.source, url, result.error)
+    elif not jina_only:
+        result = local_scraper.scrape(url)
         if result.markdown and not _is_blocked(result.markdown):
             return _finish(result, max_chars)
-        logger.info("Cookie direct scrape missed for %s: %s", url, result.error)
+        logger.info("Local scrape missed for %s: %s", url, result.error)
 
     for scraper in (jina_scraper, deepseek_scraper, parallel_scraper, firecrawl_scraper):
         if scraper is parallel_scraper:
@@ -377,8 +389,8 @@ def scrape_one(url: str, max_chars: Optional[int] = None) -> ScrapeResult:
             return _finish(result, max_chars)
         logger.info("Scraper %s skipped for %s: %s", result.source, url, result.error)
 
-    if jina_only or direct_tried:
-        reason = "jina-only domain, direct skipped" if jina_only else "cookie direct already tried"
+    if jina_only or cheap_tried:
+        reason = "jina-only domain, direct skipped" if jina_only else "cookie channels already tried"
         return ScrapeResult(markdown=None, source="", error=f"All channels failed ({reason})")
     return _finish(direct_scraper.scrape(url), max_chars)
 

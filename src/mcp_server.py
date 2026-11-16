@@ -61,11 +61,12 @@ async def web_scrape(
     max_chars: Optional[int] = None,
     concurrency: Optional[int] = None,
 ) -> str:
-    """Fetch full page content as markdown for one or more URLs (jina.ai -> DeepSeek Fetch -> Parallel -> Firecrawl -> direct fallback).
+    """Fetch full page content as markdown for one or more URLs (local main-content extraction -> jina.ai -> DeepSeek Fetch -> Parallel -> Firecrawl -> direct fallback).
 
     Args:
         urls: URLs to fetch. They are scraped concurrently.
-        max_chars: Per-page truncation limit. Omit for the server default (0 = unlimited).
+        max_chars: Per-page truncation limit (characters, tail is dropped). Omit to use
+            the server default (JIM_SEARCH_MAX_CHARS, 20000); pass 0 for unlimited.
         concurrency: Max concurrent workers. Omit for the server default.
     """
     try:

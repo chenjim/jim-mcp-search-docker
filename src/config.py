@@ -114,10 +114,11 @@ COOKIE_MAP: dict = _json_dict_env("JIM_SEARCH_COOKIE_MAP", DEFAULT_COOKIE_MAP)
 COOKIE_DIR: str = (_get_env("JIM_SEARCH_COOKIE_DIR", "") or "").strip()
 
 # Domains whose anti-bot is a JS challenge. Direct HTTP can never pass, so the
-# direct channel is skipped entirely and the request goes straight to jina.
+# local extraction and direct channels are skipped and the request goes
+# straight to jina.
 JINA_ONLY_DOMAINS: list = _csv_env("JIM_SEARCH_JINA_ONLY_DOMAINS", "zhihu.com")
 
-# Try the cookie-bearing direct channel before the jina/paid scrapers. Cheap
+# Try the cookie-bearing local extraction before the jina/paid scrapers. Cheap
 # and fast when the cookie is valid; falls through to the normal chain when not.
 COOKIE_FIRST: bool = (_get_env("JIM_SEARCH_COOKIE_FIRST", "true") or "").strip().lower() not in (
     "0",
