@@ -35,12 +35,16 @@ def scrape(url: str, cookie: str = "", referer: str = "") -> ScrapeResult:
             allow_redirects=True,
         )
         resp.raise_for_status()
-        html = resp.text
+        html = resp.content
     except Exception as exc:
         logger.warning("Local scrape failed for %s: %s", url, exc)
         return ScrapeResult(markdown=None, source="local", error=str(exc))
 
-    if direct_scraper.is_auth_wall(resp.url, html):
+    # 响应头未声明 charset 时 requests 默认按 ISO-8859-1 解码，中文站会整页乱码；
+    # trafilatura 对 bytes 自带编码检测，登录墙特征词按探测编码还原后再匹配。
+    page_text = html.decode(resp.apparent_encoding or "utf-8", errors="replace")
+
+    if direct_scraper.is_auth_wall(resp.url, page_text):
         host = urlparse(resp.url).hostname
         logger.warning("Local scrape hit login wall for %s -> %s", url, host)
         return ScrapeResult(

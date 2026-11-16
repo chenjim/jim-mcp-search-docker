@@ -5,6 +5,8 @@ from src.scrapers import local as local_scraper
 class FakeResp:
     def __init__(self, text: str, url: str):
         self.text = text
+        self.content = text.encode("utf-8")
+        self.apparent_encoding = "utf-8"
         self.url = url
 
     def raise_for_status(self):
@@ -20,6 +22,7 @@ def _patch(monkeypatch, html="<html><main>article</main></html>", extracted=None
         return FakeResp(html, resp_url or url)
 
     def fake_extract(content, **kwargs):
+        captured["content"] = content
         captured["extract"] = kwargs
         return extracted
 
@@ -37,6 +40,8 @@ def test_local_extracts_main_content(monkeypatch, real_local_scrape):
 
     assert result.source == "local"
     assert result.markdown == body
+    # 传原始字节而非 resp.text：响应头缺 charset 时 requests 会按 ISO-8859-1 解出乱码
+    assert isinstance(captured["content"], bytes)
     assert captured["headers"]["Cookie"] == "c=1"
     assert captured["headers"]["Referer"] == "https://a.com"
     assert captured["extract"]["output_format"] == "markdown"
