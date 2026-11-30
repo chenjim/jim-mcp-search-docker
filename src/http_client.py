@@ -9,6 +9,7 @@
 import logging
 import time
 from typing import Mapping, Optional
+from urllib.parse import urlparse
 
 from charset_normalizer import from_bytes
 from curl_cffi import requests as curl_requests
@@ -24,15 +25,60 @@ IMPERSONATE = "chrome"
 # 服务器临时性问题，重试一次通常能过
 RETRY_STATUS = frozenset({429, 500, 502, 503, 504})
 
-# 连接层失败；Timeout 刻意不在内（见模块说明）
+# 连接层失败；Timeout 刻意不在内（见模块说明）。SSLError 是 ConnectionError
+# 的子类，但证书/协议错误重试一次也不会好，单独排除。
 RETRYABLE_ERRORS = (
     curl_exceptions.ConnectionError,
     curl_exceptions.DNSError,
     curl_exceptions.IncompleteRead,
-    curl_exceptions.ChunkedEncodingError,
+    curl_exceptions.ContentDecodingError,
+    curl_exceptions.ProxyError,
+)
+NON_RETRYABLE_ERRORS = (
+    curl_exceptions.SSLError,
+    curl_exceptions.CertificateVerifyError,
 )
 
 RETRY_DELAY = 0.5
+
+# 可直接当正文的纯文本类型；XHTML/SVG 虽然以 +xml 结尾，但属于标记文档，
+# 仍应交给正文抽取，不能把整页标签当正文返回。
+_TEXT_CONTENT_TYPES = {"application/json", "application/xml", "application/yaml"}
+_TEXT_TYPE_SUFFIXES = ("+json", "+xml")
+_MARKUP_XML_TYPES = {"application/xhtml+xml", "image/svg+xml"}
+_TEXT_URL_EXTENSIONS = (
+    ".md",
+    ".markdown",
+    ".txt",
+    ".json",
+    ".jsonl",
+    ".yaml",
+    ".yml",
+    ".xml",
+    ".csv",
+)
+_OPAQUE_CONTENT_TYPES = ("", "application/octet-stream", "binary/octet-stream")
+
+
+def is_plain_text(resp) -> bool:
+    """响应是不是可直接当正文的纯文本（而非 HTML/XHTML）。"""
+    headers = getattr(resp, "headers", None) or {}
+    ctype = (headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+    if ctype in _TEXT_CONTENT_TYPES:
+        return True
+    if ctype.startswith("text/") and ctype != "text/html":
+        return True
+    if ctype.endswith(_TEXT_TYPE_SUFFIXES) and ctype not in _MARKUP_XML_TYPES:
+        return True
+    if ctype not in _OPAQUE_CONTENT_TYPES:
+        return False
+    path = urlparse(getattr(resp, "url", "") or "").path.lower()
+    if not path.endswith(_TEXT_URL_EXTENSIONS):
+        return False
+    # 有些老站点不给 Content-Type，路径却以 .md/.txt 结尾；正文以 < 开头
+    # 说明仍是 HTML，不能当纯文本原样返回。
+    sample = (getattr(resp, "content", b"") or b"")[:512].lstrip()
+    return not sample.startswith(b"<")
 
 
 def get(
@@ -45,7 +91,9 @@ def get(
     ``retries`` 是「额外重试次数」，默认取 JIM_SEARCH_SCRAPE_RETRIES。
     返回 curl_cffi 的 Response，调用方仍需自行 ``raise_for_status()``。
     """
-    extra = config.SCRAPE_RETRIES if retries is None else max(0, int(retries))
+    extra = max(
+        0, int(config.SCRAPE_RETRIES if retries is None else retries)
+    )
     attempts = extra + 1
     last_error: Optional[Exception] = None
 
@@ -61,6 +109,8 @@ def get(
             )
         except RETRYABLE_ERRORS as exc:
             last_error = exc
+            if isinstance(exc, NON_RETRYABLE_ERRORS):
+                raise
             if attempt + 1 >= attempts:
                 raise
             logger.info(
@@ -86,20 +136,27 @@ def get(
     raise last_error or RuntimeError(f"Fetch failed for {url}")
 
 
-def response_text(resp) -> str:
-    """按响应头 charset 还原文本，缺省时用 charset_normalizer 探测。
+_MISSING = object()
 
-    curl_cffi 没有 requests 的 ``apparent_encoding``；中文站响应头不带
-    charset 时若直接按 UTF-8 解码，登录墙/反爬特征词会匹配不上。
+
+def response_text(resp) -> str:
+    """按响应头声明还原文本，缺省时用 charset_normalizer 探测。
+
+    不能直接用 curl_cffi 的 ``encoding``：它在响应头没有 charset 时会回落到
+    ``default_encoding``（默认 utf-8），永远不为空，GBK 页面会被静默解成乱码，
+    登录墙/反爬特征词也就匹配不上。``charset_encoding`` 只反映响应头声明。
     """
     content = getattr(resp, "content", b"") or b""
     if not content:
         return ""
 
-    encoding = getattr(resp, "encoding", None)
-    if encoding:
+    declared = getattr(resp, "charset_encoding", _MISSING)
+    if declared is _MISSING:
+        # 兼容 requests 风格、没有 charset_encoding 的 Response（测试桩/其他实现）
+        declared = getattr(resp, "encoding", None)
+    if declared:
         try:
-            return content.decode(encoding, errors="replace")
+            return content.decode(declared, errors="replace")
         except (LookupError, UnicodeDecodeError):
             pass
 

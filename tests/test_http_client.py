@@ -5,10 +5,17 @@ from src import config, http_client
 
 
 class FakeResp:
-    def __init__(self, status_code=200, content=b"<html>ok</html>", encoding="utf-8"):
+    def __init__(
+        self,
+        status_code=200,
+        content=b"<html>ok</html>",
+        encoding="utf-8",
+        charset_encoding=None,
+    ):
         self.status_code = status_code
         self.content = content
         self.encoding = encoding
+        self.charset_encoding = charset_encoding
         self.url = "https://a.com/final"
 
 
@@ -132,18 +139,85 @@ def test_get_honours_zero_retries(monkeypatch):
     assert len(calls) == 1
 
 
+def test_get_clamps_negative_retries(monkeypatch):
+    _no_sleep(monkeypatch)
+    calls = []
+
+    def fake_get(url, **kwargs):
+        calls.append(url)
+        raise curl_exceptions.ConnectionError("reset by peer")
+
+    monkeypatch.setattr(http_client.curl_requests, "get", fake_get)
+    monkeypatch.setattr(config, "SCRAPE_RETRIES", -1)
+
+    try:
+        http_client.get("https://a.com/post")
+    except curl_exceptions.ConnectionError:
+        pass
+    else:
+        raise AssertionError("ConnectionError should propagate")
+
+    assert len(calls) == 1
+
+
 def test_response_text_uses_declared_encoding():
-    resp = FakeResp(content="中文正文".encode("gbk"), encoding="gbk")
+    resp = FakeResp(
+        content="中文正文".encode("gbk"), encoding="utf-8", charset_encoding="gbk"
+    )
 
     assert http_client.response_text(resp) == "中文正文"
 
 
-def test_response_text_detects_encoding_when_header_missing():
+def test_response_text_ignores_default_utf8_when_header_has_no_charset():
+    # curl_cffi 的 .encoding 在缺 charset 时会回落到 utf-8，不能拿它当声明
     text = "请先登录后查看完整内容。" * 20
-    resp = FakeResp(content=text.encode("gbk"), encoding=None)
+    resp = FakeResp(content=text.encode("gbk"), encoding="utf-8", charset_encoding=None)
 
-    assert "请先登录" in http_client.response_text(resp)
+    decoded = http_client.response_text(resp)
+
+    assert "请先登录" in decoded
+    assert "\ufffd" not in decoded
 
 
 def test_response_text_handles_empty_body():
     assert http_client.response_text(FakeResp(content=b"")) == ""
+
+
+def test_get_does_not_retry_ssl_error(monkeypatch):
+    _no_sleep(monkeypatch)
+    calls = []
+
+    def fake_get(url, **kwargs):
+        calls.append(url)
+        raise curl_exceptions.SSLError("certificate verify failed")
+
+    monkeypatch.setattr(http_client.curl_requests, "get", fake_get)
+    monkeypatch.setattr(config, "SCRAPE_RETRIES", 2)
+
+    try:
+        http_client.get("https://a.com/post")
+    except curl_exceptions.SSLError:
+        pass
+    else:
+        raise AssertionError("SSLError should propagate")
+
+    assert len(calls) == 1
+
+
+def test_get_retries_proxy_error(monkeypatch):
+    _no_sleep(monkeypatch)
+    calls = []
+
+    def fake_get(url, **kwargs):
+        calls.append(url)
+        if len(calls) == 1:
+            raise curl_exceptions.ProxyError("proxy reset")
+        return FakeResp()
+
+    monkeypatch.setattr(http_client.curl_requests, "get", fake_get)
+    monkeypatch.setattr(config, "SCRAPE_RETRIES", 1)
+
+    resp = http_client.get("https://a.com/post")
+
+    assert len(calls) == 2
+    assert resp.status_code == 200

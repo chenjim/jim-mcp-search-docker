@@ -79,7 +79,7 @@ def scrape(url: str, cookie: str = "", referer: str = "") -> ScrapeResult:
     """Fetch ``url`` directly. ``cookie``/``referer`` are injected when given."""
     # 微信只认 https：http 链接在部分出口上直接返回 501（curl_cffi 实测），
     # 而 https 同一路径正常，所以进入通道前先升级。
-    if urlparse(url).netloc == "mp.weixin.qq.com" and url.startswith("http://"):
+    if urlparse(url).hostname == "mp.weixin.qq.com" and url.startswith("http://"):
         url = "https://" + url[len("http://") :]
 
     headers = {}
@@ -104,6 +104,18 @@ def scrape(url: str, cookie: str = "", referer: str = "") -> ScrapeResult:
             source="direct",
             error=f"Redirected to login/visitor wall ({host}); cookie likely expired",
         )
+
+    # 纯文本/JSON/XML 不能做整页去标签：会删掉 Markdown 里的 HTML 示例、
+    # 把段落压成一行。直接返回原文，与 local 通道保持一致。
+    if http_client.is_plain_text(resp):
+        plain = text.strip().lstrip("\ufeff")
+        if looks_blocked(plain):
+            return ScrapeResult(
+                markdown=None, source="direct", error="Blocked by anti-scraping page"
+            )
+        if not plain:
+            return ScrapeResult(markdown=None, source="direct", error="Empty body")
+        return ScrapeResult(markdown=plain, source="direct")
 
     markdown = _extract_article(text)
     if looks_blocked(markdown):

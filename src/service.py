@@ -322,7 +322,7 @@ def _truncate(markdown: str, max_chars: Optional[int]) -> str:
 def _is_wechat(url: str) -> bool:
     """mp.weixin.qq.com 走专用直连通道，绕过 jina/Firecrawl 的反爬拦截。"""
     try:
-        return urlparse(url).netloc == "mp.weixin.qq.com"
+        return urlparse(url).hostname == "mp.weixin.qq.com"
     except ValueError:
         return False
 
@@ -357,7 +357,7 @@ def _run_channel(name: str, call, attempts: List[dict]):
         logger.warning("Scraper %s raised: %s", name, exc)
         result = ScrapeResult(markdown=None, source=name, error=str(exc))
 
-    blocked = bool(result.markdown) and _is_blocked(result.markdown)
+    blocked = _is_blocked(result.markdown)
     ok = bool(result.markdown) and not blocked
     attempt = {
         "provider": name,

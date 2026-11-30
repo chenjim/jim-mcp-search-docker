@@ -3,10 +3,17 @@ from src.scrapers import local as local_scraper
 
 
 class FakeResp:
-    def __init__(self, text: str, url: str, content_type: str = "text/html; charset=utf-8"):
-        self.text = text
-        self.content = text.encode("utf-8")
+    def __init__(
+        self,
+        text: str,
+        url: str,
+        content_type: str = "text/html; charset=utf-8",
+        raw=None,
+        charset_encoding="utf-8",
+    ):
+        self.content = raw if raw is not None else text.encode("utf-8")
         self.encoding = "utf-8"
+        self.charset_encoding = charset_encoding
         self.status_code = 200
         self.url = url
         self.headers = {"content-type": content_type}
@@ -21,13 +28,21 @@ def _patch(
     extracted=None,
     resp_url=None,
     content_type="text/html; charset=utf-8",
+    raw=None,
+    charset_encoding="utf-8",
 ):
     captured = {}
 
     def fake_get(url, **kwargs):
         captured["url"] = url
         captured.update(kwargs)
-        return FakeResp(html, resp_url or url, content_type=content_type)
+        return FakeResp(
+            html,
+            resp_url or url,
+            content_type=content_type,
+            raw=raw,
+            charset_encoding=charset_encoding,
+        )
 
     def fake_extract(content, **kwargs):
         captured["content"] = content
@@ -197,3 +212,75 @@ def test_local_rejects_blocked_plain_text(monkeypatch, real_local_scrape):
 
     assert result.markdown is None
     assert result.error == "Blocked by anti-scraping page"
+
+
+def test_local_ignores_xhtml_markup(monkeypatch, real_local_scrape):
+    monkeypatch.setattr(local_scraper, "scrape", real_local_scrape)
+    captured = _patch(
+        monkeypatch,
+        html="<html xmlns='http://www.w3.org/1999/xhtml'><body>article</body></html>",
+        extracted="extracted xhtml " * 20,
+        content_type="application/xhtml+xml",
+    )
+
+    result = local_scraper.scrape("https://example.com/page")
+
+    assert result.markdown == ("extracted xhtml " * 20).strip()
+    assert "content" in captured
+
+
+def test_local_ignores_svg_markup(monkeypatch, real_local_scrape):
+    monkeypatch.setattr(local_scraper, "scrape", real_local_scrape)
+    captured = _patch(
+        monkeypatch,
+        html="<svg><path d='M0 0'/></svg>",
+        extracted="extracted svg " * 20,
+        content_type="image/svg+xml",
+    )
+
+    result = local_scraper.scrape("https://example.com/icon.svg")
+
+    assert result.markdown == ("extracted svg " * 20).strip()
+    assert "content" in captured
+
+
+def test_local_returns_other_text_subtypes(monkeypatch, real_local_scrape):
+    monkeypatch.setattr(local_scraper, "scrape", real_local_scrape)
+    body = "def main():\n    return 1\n"
+    _patch(monkeypatch, html=body, content_type="text/x-python")
+
+    result = local_scraper.scrape("https://example.com/demo.py")
+
+    assert result.markdown == body.strip()
+
+
+def test_local_detects_login_wall_in_gbk_page(monkeypatch, real_local_scrape):
+    monkeypatch.setattr(local_scraper, "scrape", real_local_scrape)
+    body = "<html><body>" + "请先登录后查看完整内容。" * 30 + "</body></html>"
+    _patch(
+        monkeypatch,
+        html=body,
+        raw=body.encode("gbk"),
+        content_type="text/html",
+        charset_encoding=None,
+    )
+
+    result = local_scraper.scrape("https://example.com/post")
+
+    assert result.markdown is None
+    assert "login/visitor wall" in result.error
+
+
+def test_local_sniffs_html_when_content_type_missing(monkeypatch, real_local_scrape):
+    monkeypatch.setattr(local_scraper, "scrape", real_local_scrape)
+    captured = _patch(
+        monkeypatch,
+        html="<!DOCTYPE html><html><body>article</body></html>",
+        extracted="extracted html " * 20,
+        content_type="",
+    )
+
+    result = local_scraper.scrape("https://example.com/readme.md")
+
+    assert result.markdown == ("extracted html " * 20).strip()
+    assert "content" in captured

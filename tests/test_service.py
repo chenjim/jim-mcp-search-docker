@@ -569,3 +569,45 @@ def test_safe_scrape_records_attempts(monkeypatch):
     entry = captured[0][1]
     assert [a["provider"] for a in entry["attempts"]] == ["local", "jina"]
     assert entry["attempts"][1]["ok"] is True
+
+
+def test_scrape_one_continues_when_channel_raises(monkeypatch):
+    def boom(url):
+        raise RuntimeError("tls boom")
+
+    monkeypatch.setattr(service.jina_scraper, "scrape", boom)
+    monkeypatch.setattr(
+        service.firecrawl_scraper, "scrape",
+        lambda url: ScrapeResult(markdown="fc content", source="firecrawl"),
+    )
+
+    attempts = []
+    result = service.scrape_one("https://a.com", attempts=attempts)
+
+    assert result.source == "firecrawl"
+    by_provider = {a["provider"]: a for a in attempts}
+    assert by_provider["jina"]["ok"] is False
+    assert "tls boom" in by_provider["jina"]["error"]
+    assert by_provider["firecrawl"]["ok"] is True
+
+
+def test_direct_returns_plain_text_as_is(monkeypatch):
+    class FakeResp:
+        content = b"# Title\n\n`<div>` should stay\n"
+        encoding = "utf-8"
+        charset_encoding = "utf-8"
+        url = "https://a.com/readme.md"
+        headers = {"content-type": "text/markdown"}
+
+        def raise_for_status(self):
+            pass
+
+    monkeypatch.setattr(
+        direct_scraper.http_client, "get", lambda *a, **k: FakeResp()
+    )
+
+    result = direct_scraper.scrape("https://a.com/readme.md")
+
+    assert result.source == "direct"
+    # 整页去标签会删掉 Markdown 里的 HTML 示例，纯文本必须原样返回
+    assert result.markdown == "# Title\n\n`<div>` should stay"
