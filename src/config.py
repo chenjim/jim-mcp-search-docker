@@ -79,6 +79,10 @@ ALLOWED_HOSTS: list = [
 SEARCH_TIMEOUT: int = int(_get_env("JIM_SEARCH_TIMEOUT", "30"))
 SCRAPE_TIMEOUT: int = int(_get_env("JIM_SEARCH_SCRAPE_TIMEOUT", "60"))
 
+# 本地/直连通道的额外重试次数（0 = 不重试）。只重试连接类错误与 429/5xx，
+# 超时不重试，避免单通道耗时翻倍。
+SCRAPE_RETRIES: int = int(_get_env("JIM_SEARCH_SCRAPE_RETRIES", "1"))
+
 # Default content quality threshold (minimum characters to consider a scrape successful)
 MIN_CONTENT_LENGTH: int = int(_get_env("JIM_SEARCH_MIN_CONTENT_LENGTH", "200"))
 

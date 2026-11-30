@@ -1,29 +1,23 @@
-"""Direct HTTP scraper (browser UA) for sites that block crawler UA/IPs.
+"""Direct HTTP scraper (Chrome TLS fingerprint) for sites that block crawler UA/IPs.
 
 Three roles:
 - dedicated channel for mp.weixin.qq.com (jina/Firecrawl both get the WeChat
-  anti-scraping page, a plain browser UA does not)
+  anti-scraping page, a plain browser request does not)
 - cookie-bearing channel for domains listed in ``JIM_SEARCH_COOKIE_MAP``
 - final fallback for every other domain
 
-Zero dependencies beyond requests + stdlib.
+取页走 http_client（curl_cffi + Chrome 指纹 + 有限重试）；这里保留整页去标签
+作为 trafilatura 抽不出正文时的兜底。
 """
 import html as html_lib
 import logging
 import re
 from urllib.parse import urlparse
 
-import requests
-
-from src import config
+from src import config, http_client
 from src.scrapers import ScrapeResult
 
 logger = logging.getLogger(__name__)
-
-BROWSER_UA = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-)
 
 # 命中即视为抓取到了反爬/占位页，而非真实正文
 BLOCKED_MARKERS = ("环境异常", "完成验证", "captcha", "访问过于频繁", "zse-ck")
@@ -83,22 +77,21 @@ def is_auth_wall(final_url: str, html_text: str) -> bool:
 
 def scrape(url: str, cookie: str = "", referer: str = "") -> ScrapeResult:
     """Fetch ``url`` directly. ``cookie``/``referer`` are injected when given."""
-    headers = {"User-Agent": BROWSER_UA}
+    # 微信只认 https：http 链接在部分出口上直接返回 501（curl_cffi 实测），
+    # 而 https 同一路径正常，所以进入通道前先升级。
+    if urlparse(url).netloc == "mp.weixin.qq.com" and url.startswith("http://"):
+        url = "https://" + url[len("http://") :]
+
+    headers = {}
     if cookie:
         headers["Cookie"] = cookie
     if referer:
         headers["Referer"] = referer
 
     try:
-        resp = requests.get(
-            url,
-            headers=headers,
-            proxies=config.PROXIES,
-            timeout=config.SCRAPE_TIMEOUT,
-            allow_redirects=True,
-        )
+        resp = http_client.get(url, headers=headers)
         resp.raise_for_status()
-        text = resp.text
+        text = http_client.response_text(resp)
     except Exception as exc:
         logger.warning("Direct scrape failed for %s: %s", url, exc)
         return ScrapeResult(markdown=None, source="direct", error=str(exc))

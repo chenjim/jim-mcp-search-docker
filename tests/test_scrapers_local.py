@@ -6,7 +6,8 @@ class FakeResp:
     def __init__(self, text: str, url: str):
         self.text = text
         self.content = text.encode("utf-8")
-        self.apparent_encoding = "utf-8"
+        self.encoding = "utf-8"
+        self.status_code = 200
         self.url = url
 
     def raise_for_status(self):
@@ -26,7 +27,7 @@ def _patch(monkeypatch, html="<html><main>article</main></html>", extracted=None
         captured["extract"] = kwargs
         return extracted
 
-    monkeypatch.setattr(local_scraper.requests, "get", fake_get)
+    monkeypatch.setattr(local_scraper.http_client, "get", fake_get)
     monkeypatch.setattr(local_scraper.trafilatura, "extract", fake_extract)
     return captured
 
@@ -94,7 +95,7 @@ def test_local_reports_request_failure(monkeypatch, real_local_scrape):
     def boom(url, **kwargs):
         raise RuntimeError("network down")
 
-    monkeypatch.setattr(local_scraper.requests, "get", boom)
+    monkeypatch.setattr(local_scraper.http_client, "get", boom)
 
     result = local_scraper.scrape("https://a.com/post")
 
@@ -108,7 +109,7 @@ def test_local_reports_extraction_failure(monkeypatch, real_local_scrape):
     def boom(content, **kwargs):
         raise RuntimeError("bad html")
 
-    monkeypatch.setattr(local_scraper.requests, "get", lambda url, **kw: FakeResp("<html/>", url))
+    monkeypatch.setattr(local_scraper.http_client, "get", lambda url, **kw: FakeResp("<html/>", url))
     monkeypatch.setattr(local_scraper.trafilatura, "extract", boom)
 
     result = local_scraper.scrape("https://a.com/post")

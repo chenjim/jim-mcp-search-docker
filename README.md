@@ -37,7 +37,7 @@ DuckDuckGo 始终最后兜底（除非在显式列表中点名）。`random` / `
 全文抓取 fallback 顺序：
 
 ```
-本地正文抽取（trafilatura，直接丢 header/footer/nav）→ jina.ai → DeepSeek Fetch → Parallel Extract → Firecrawl scrape → direct
+本地正文抽取（curl_cffi 的 Chrome TLS 指纹 + 最多 1 次重试，trafilatura 直接丢 header/footer/nav）→ jina.ai → DeepSeek Fetch → Parallel Extract → Firecrawl scrape → direct
 ```
 
 （命中 cookie 的域名先走带 Cookie 的本地抽取，抽不出正文时退回带 Cookie 的直连；微信走 direct 专用；`JINA_ONLY_DOMAINS` 优先命中，跳过本地抽取与 direct。本地抽取为空/过短/反爬时自动落到 jina，覆盖率不变。）
@@ -175,6 +175,7 @@ X-API-Key: <token>
 | `JIM_SEARCH_SCRAPE_CONCURRENCY` | 抓取并发数，默认 5 |
 | `JIM_SEARCH_MAX_CHARS` | 单页截断长度，默认 20000，0 不限 |
 | `JIM_SEARCH_MIN_CONTENT_LENGTH` | 判定抓取成功的最小字符数，默认 200 |
+| `JIM_SEARCH_SCRAPE_RETRIES` | 本地/直连通道的额外重试次数，默认 1；只重试连接类错误与 429/5xx，超时不重试 |
 | `JIM_SEARCH_AUTH_TOKEN` | 访问 `/search` `/scrape` `/mcp` 的 Bearer token；为空则关闭鉴权 |
 
 ## 停止

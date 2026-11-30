@@ -226,16 +226,42 @@ def test_direct_falls_back_to_full_page():
     assert direct_scraper._extract_article(html) == "plain content"
 
 
+def test_direct_upgrades_wechat_http_to_https(monkeypatch):
+    captured = {}
+
+    class FakeResp:
+        content = ('<div id="js_content">' + "正文" * 200 + "</div>").encode("utf-8")
+        encoding = "utf-8"
+        url = "https://mp.weixin.qq.com/s/abc"
+
+        def raise_for_status(self):
+            pass
+
+    def fake_get(url, **kwargs):
+        captured["url"] = url
+        return FakeResp()
+
+    monkeypatch.setattr(direct_scraper.http_client, "get", fake_get)
+
+    result = direct_scraper.scrape("http://mp.weixin.qq.com/s/abc")
+
+    assert captured["url"] == "https://mp.weixin.qq.com/s/abc"
+    assert result.source == "direct"
+    assert result.markdown
+
+
 def test_direct_marks_antibot_page_as_failed(monkeypatch):
     class FakeResp:
         text = '<div id="js_content">环境异常，完成验证后即可继续访问</div>'
+        content = text.encode("utf-8")
+        encoding = "utf-8"
         url = "https://mp.weixin.qq.com/s/abc"
 
         def raise_for_status(self):
             pass
 
     monkeypatch.setattr(
-        direct_scraper.requests, "get",
+        direct_scraper.http_client, "get",
         lambda *a, **k: FakeResp(),
     )
     result = direct_scraper.scrape("https://mp.weixin.qq.com/s/abc")
