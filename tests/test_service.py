@@ -412,6 +412,10 @@ def test_search_records_query_attempts_and_results(monkeypatch):
     assert entry["chain_used"] == ["deepseek"]
     assert [a["provider"] for a in entry["attempts"]] == ["brave", "deepseek"]
     assert entry["attempts"][0]["count"] == 0
+    assert entry["attempts"][0]["ok"] is False
+    assert entry["attempts"][0]["error"] is None
+    assert entry["attempts"][1]["ok"] is True
+    assert all({"provider", "ms", "ok", "error"} <= a.keys() for a in entry["attempts"])
     assert entry["result_count"] == 1
     assert entry["results"][0] == {
         "rank": 1,
@@ -525,7 +529,7 @@ def test_scrape_one_records_each_channel_attempt(monkeypatch):
     assert "Content too short" in attempts[0]["error"]
     assert attempts[1]["ok"] is True
     assert attempts[1]["chars"] == len("jina body")
-    assert "error" not in attempts[1]
+    assert attempts[1]["error"] is None
 
 
 def test_scrape_one_marks_blocked_attempt(monkeypatch):
@@ -611,3 +615,46 @@ def test_direct_returns_plain_text_as_is(monkeypatch):
     assert result.source == "direct"
     # 整页去标签会删掉 Markdown 里的 HTML 示例，纯文本必须原样返回
     assert result.markdown == "# Title\n\n`<div>` should stay"
+
+
+def test_scrape_one_blocks_private_url(monkeypatch):
+    monkeypatch.setattr(
+        service.url_guard,
+        "check_url",
+        lambda url: "Blocked URL: private/reserved address 127.0.0.1",
+    )
+    jina_called = False
+
+    def fake_jina(url):
+        nonlocal jina_called
+        jina_called = True
+        return ScrapeResult(markdown="jina body", source="jina")
+
+    monkeypatch.setattr(service.jina_scraper, "scrape", fake_jina)
+
+    result = service.scrape_one("http://127.0.0.1/")
+
+    assert result.markdown is None
+    assert "Blocked URL" in result.error
+    assert not jina_called
+
+
+def test_direct_js_content_ignores_fake_div_and_comment():
+    html = (
+        '<div id="js_content">before<divx>fake</divx>'
+        "<!-- <div> --><div>real</div>after</div><div>outside</div>"
+    )
+
+    result = direct_scraper._extract_article(html)
+
+    assert "outside" not in result
+    assert result == "before fake real after"
+
+
+def test_direct_js_content_accepts_single_quoted_id():
+    html = "<div id='js_content'>inside</div><div>outside</div>"
+
+    result = direct_scraper._extract_article(html)
+
+    assert "inside" in result
+    assert "outside" not in result

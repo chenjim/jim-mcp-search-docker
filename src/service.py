@@ -14,7 +14,7 @@ from typing import List, Optional
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
-from src import config, cookies, recorder, routing
+from src import config, cookies, recorder, routing, url_guard
 from src.providers import ProviderQuotaError, SearchResult, normalize_url
 from src.providers import (
     brave,
@@ -210,6 +210,34 @@ def _provider_chain(query: Optional[str] = None):
     return [(name, _REGISTRY[name]) for name in names]
 
 
+def _attempt_record(
+    name: str,
+    ms: int,
+    *,
+    ok: bool,
+    error: Optional[str] = None,
+    count: Optional[int] = None,
+    chars: Optional[int] = None,
+    quota: bool = False,
+    blocked: bool = False,
+) -> dict:
+    """search/scrape 共用的 attempts 结构，便于用同一套脚本分析。
+
+    核心字段固定为 provider/ms/ok/error；搜索额外 count，抓取额外 chars；
+    配额失败带 quota，反爬页带 blocked。
+    """
+    record = {"provider": name, "ms": int(ms), "ok": bool(ok), "error": error}
+    if count is not None:
+        record["count"] = int(count)
+    if chars is not None:
+        record["chars"] = int(chars)
+    if quota:
+        record["quota"] = True
+    if blocked:
+        record["blocked"] = True
+    return record
+
+
 def search(query: str, top: int = 10, freshness: Optional[str] = None) -> dict:
     """Search the web and return results (title/url/snippet) without scraping."""
     top = max(1, min(int(top), MAX_RESULTS))
@@ -231,37 +259,29 @@ def search(query: str, top: int = 10, freshness: Optional[str] = None) -> dict:
             # Auth/quota failure: stop wasting a fallback attempt per request today.
             _trip_breaker(name)
             last_error = str(exc)
+            ms = int((time.monotonic() - attempt_started) * 1000)
             attempts.append(
-                {
-                    "provider": name,
-                    "ms": int((time.monotonic() - attempt_started) * 1000),
-                    "count": 0,
-                    "error": str(exc),
-                    "quota": True,
-                }
+                _attempt_record(
+                    name, ms, ok=False, error=str(exc), count=0, quota=True
+                )
             )
             continue
         except Exception as exc:
             logger.warning("Provider %s raised exception: %s", name, exc)
             last_error = str(exc)
+            ms = int((time.monotonic() - attempt_started) * 1000)
             attempts.append(
-                {
-                    "provider": name,
-                    "ms": int((time.monotonic() - attempt_started) * 1000),
-                    "count": 0,
-                    "error": str(exc),
-                }
+                _attempt_record(name, ms, ok=False, error=str(exc), count=0)
             )
             continue
 
-        attempts.append(
-            {
-                "provider": name,
-                "ms": int((time.monotonic() - attempt_started) * 1000),
-                "count": len(results),
-            }
-        )
         usable_results = [r for r in results if normalize_url(r.url)]
+        ms = int((time.monotonic() - attempt_started) * 1000)
+        attempts.append(
+            _attempt_record(
+                name, ms, ok=bool(usable_results), count=len(results)
+            )
+        )
         if usable_results:
             raw_results = usable_results
             search_chain_used.append(name)
@@ -359,17 +379,16 @@ def _run_channel(name: str, call, attempts: List[dict]):
 
     blocked = _is_blocked(result.markdown)
     ok = bool(result.markdown) and not blocked
-    attempt = {
-        "provider": name,
-        "ms": int((time.monotonic() - started) * 1000),
-        "chars": len(result.markdown or ""),
-        "ok": ok,
-    }
-    if blocked:
-        attempt["blocked"] = True
-    if result.error:
-        attempt["error"] = result.error
-    attempts.append(attempt)
+    attempts.append(
+        _attempt_record(
+            name,
+            ms=int((time.monotonic() - started) * 1000),
+            ok=ok,
+            error=result.error,
+            chars=len(result.markdown or ""),
+            blocked=blocked,
+        )
+    )
     return result, ok
 
 
@@ -394,6 +413,11 @@ def scrape_one(
     进去，供 ``_safe_scrape_one`` 写进 JSONL；不传则只返回结果。
     """
     attempts = [] if attempts is None else attempts
+
+    guard_error = url_guard.check_url(url)
+    if guard_error:
+        logger.warning("Scrape blocked for %s: %s", url, guard_error)
+        return ScrapeResult(markdown=None, source="", error=guard_error)
 
     if _is_wechat(url):
         result, _ = _run_channel(

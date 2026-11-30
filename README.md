@@ -57,11 +57,10 @@ DuckDuckGo 始终最后兜底（除非在显式列表中点名）。`random` / `
 按天分文件、默认保留 30 天：
 
 - `search-YYYYMMDD.jsonl`：`query`、`top`、`freshness`、路由名 `route`、计划链路 `chain_planned`、
-  每个源的尝试（`provider` / `ms` / `count` / `error`）、最终 `chain_used`、
-  `elapsed_ms`、完整结果（`rank` / `title` / `url` / `snippet`）。
-- `scrape-YYYYMMDD.jsonl`：`url`、`status`、`source`、`chars`、`elapsed_ms`、
-  `attempts`（每个通道的 `provider` / `ms` / `chars` / `ok`，失败带 `error`，
-  反爬页带 `blocked`；`chars` 是截断前的原始长度）、`error`。
+  每个源的尝试、最终 `chain_used`、`elapsed_ms`、完整结果（`rank` / `title` / `url` / `snippet`）。
+- `scrape-YYYYMMDD.jsonl`：`url`、`status`、`source`、`chars`、`elapsed_ms`、每个通道的尝试、`error`。
+- 两类日志的 `attempts[]` 使用同一套核心字段：`provider` / `ms` / `ok` / `error`（成功为 null）；
+  搜索额外带 `count`，抓取额外带 `chars`（截断前的原始长度）；配额失败带 `quota`，反爬页带 `blocked`。
 
 关闭：把 `JIM_SEARCH_LOG_DIR` 设为空。日志含查询词，按需清理。
 
@@ -120,6 +119,10 @@ curl -X POST "http://127.0.0.1:17492/scrape" \
 | `urls` | URL 数组（1-20） | 必填 |
 | `concurrency` | 并发数（1-20） | 5 |
 | `max_chars` | 单页截断长度，0 表示不限 | 20000 |
+
+`/scrape` 会拒绝本机、内网、链路本地与云元数据地址（`localhost`、`127.0.0.0/8`、`10/8`、
+`192.168/16`、`169.254/16`、`100.64/10` 等），只允许 `http`/`https`。入口 URL 和重定向后的
+最终 URL 都会校验；DNS rebinding、以及「重定向请求已经到达内网后才被最终 URL 拦下」属于已知边界。
 
 ## MCP
 

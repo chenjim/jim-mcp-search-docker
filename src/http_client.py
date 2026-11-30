@@ -16,7 +16,7 @@ from charset_normalizer import from_bytes
 from curl_cffi import requests as curl_requests
 from curl_cffi.requests import exceptions as curl_exceptions
 
-from src import config
+from src import config, url_guard
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +86,18 @@ def is_plain_text(resp) -> bool:
     return not sample.startswith(b"<")
 
 
+def _ensure_safe_final_url(requested: str, resp) -> None:
+    """跟随重定向后，最终 URL 也要过一遍内网黑名单。"""
+    final_url = getattr(resp, "url", "") or ""
+    if not final_url or final_url == requested:
+        return
+    guard_error = url_guard.check_url(final_url)
+    if guard_error:
+        raise url_guard.UnsafeURLError(
+            f"Redirected to blocked URL: {guard_error}"
+        )
+
+
 def get(
     url: str,
     headers: Optional[Mapping[str, str]] = None,
@@ -102,6 +114,10 @@ def get(
     attempts = extra + 1
     last_error: Optional[Exception] = None
     rate_limit_retried = False
+
+    guard_error = url_guard.check_url(url)
+    if guard_error:
+        raise url_guard.UnsafeURLError(guard_error)
 
     for attempt in range(attempts):
         try:
@@ -137,6 +153,7 @@ def get(
                 )
                 time.sleep(RATE_LIMIT_DELAY)
                 continue
+            _ensure_safe_final_url(url, resp)
             return resp
 
         if resp.status_code in RETRY_STATUS and attempt + 1 < attempts:
@@ -150,6 +167,7 @@ def get(
             time.sleep(RETRY_DELAY * (attempt + 1))
             continue
 
+        _ensure_safe_final_url(url, resp)
         return resp
 
     # 理论上到不了：循环内要么 return 要么 raise

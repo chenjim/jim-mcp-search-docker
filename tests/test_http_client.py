@@ -1,4 +1,5 @@
 """Unit tests for src.http_client (curl_cffi 取页 + 有限重试)."""
+import pytest
 from curl_cffi.requests import exceptions as curl_exceptions
 
 from src import config, http_client
@@ -262,3 +263,40 @@ def test_get_does_not_retry_429_when_retries_disabled(monkeypatch):
     assert resp.status_code == 429
     assert len(calls) == 1
     assert sleeps == []
+
+
+def test_get_blocks_unsafe_initial_url(monkeypatch):
+    monkeypatch.setattr(
+        http_client.url_guard,
+        "check_url",
+        lambda url: "Blocked URL: private/reserved address 127.0.0.1",
+    )
+    called = []
+    monkeypatch.setattr(
+        http_client.curl_requests, "get", lambda *a, **k: called.append(1)
+    )
+
+    with pytest.raises(http_client.url_guard.UnsafeURLError):
+        http_client.get("http://127.0.0.1/")
+
+    assert called == []
+
+
+def test_get_blocks_redirect_to_private_url(monkeypatch):
+    checks = []
+
+    def fake_check(url):
+        checks.append(url)
+        if len(checks) == 1:
+            return ""
+        return "Blocked URL: private/reserved address 10.0.0.5"
+
+    monkeypatch.setattr(http_client.url_guard, "check_url", fake_check)
+    resp = FakeResp()
+    resp.url = "http://10.0.0.5/admin"
+    monkeypatch.setattr(http_client.curl_requests, "get", lambda *a, **k: resp)
+
+    with pytest.raises(http_client.url_guard.UnsafeURLError):
+        http_client.get("https://a.com/post")
+
+    assert checks == ["https://a.com/post", "http://10.0.0.5/admin"]
