@@ -3,8 +3,9 @@
 用 curl_cffi 代替 requests：同样的请求头，Python 的 TLS 指纹（JA3）才是
 反爬真正看的东西。这里只负责把响应拿回来，正文抽取仍由各 scraper 处理。
 
-重试只覆盖「换一次请求就可能好」的失败：连接错误、DNS、截断，以及
-429/5xx。超时不重试——单个通道 60s 的超时再翻倍，会把整批抓取拖死。
+重试只覆盖「换一次请求就可能好」的失败：连接错误、DNS、截断、5xx，
+以及 429（固定等 1s，最多重试一次）。超时不重试——单个通道 60s 的超时
+再翻倍，会把整批抓取拖死。
 """
 import logging
 import time
@@ -22,8 +23,12 @@ logger = logging.getLogger(__name__)
 # curl_cffi 会自动生成与该浏览器版本匹配的 UA / sec-ch-ua / TLS 指纹
 IMPERSONATE = "chrome"
 
-# 服务器临时性问题，重试一次通常能过
-RETRY_STATUS = frozenset({429, 500, 502, 503, 504})
+# 服务器临时性问题，按剩余重试次数退避重试
+RETRY_STATUS = frozenset({500, 502, 503, 504})
+
+# 429 单独处理：限流重试间隔固定 1s，且整次请求最多只重试一次
+RATE_LIMIT_STATUS = 429
+RATE_LIMIT_DELAY = 1.0
 
 # 连接层失败；Timeout 刻意不在内（见模块说明）。SSLError 是 ConnectionError
 # 的子类，但证书/协议错误重试一次也不会好，单独排除。
@@ -96,6 +101,7 @@ def get(
     )
     attempts = extra + 1
     last_error: Optional[Exception] = None
+    rate_limit_retried = False
 
     for attempt in range(attempts):
         try:
@@ -118,6 +124,20 @@ def get(
             )
             time.sleep(RETRY_DELAY * (attempt + 1))
             continue
+
+        if resp.status_code == RATE_LIMIT_STATUS:
+            # 429 固定等 1s，且不重复重试；没有剩余次数或已重试过就返回，
+            # 交给上层 fallback，避免反复撞限流。
+            if not rate_limit_retried and extra > 0 and attempt + 1 < attempts:
+                rate_limit_retried = True
+                logger.info(
+                    "Rate limited (429) by %s, retry once after %.0fs",
+                    url,
+                    RATE_LIMIT_DELAY,
+                )
+                time.sleep(RATE_LIMIT_DELAY)
+                continue
+            return resp
 
         if resp.status_code in RETRY_STATUS and attempt + 1 < attempts:
             logger.info(

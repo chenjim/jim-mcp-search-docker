@@ -177,7 +177,7 @@ X-API-Key: <token>
 | `JIM_SEARCH_SCRAPE_CONCURRENCY` | 抓取并发数，默认 5 |
 | `JIM_SEARCH_MAX_CHARS` | 单页截断长度，默认 20000，0 不限 |
 | `JIM_SEARCH_MIN_CONTENT_LENGTH` | 判定抓取成功的最小字符数，默认 200 |
-| `JIM_SEARCH_SCRAPE_RETRIES` | 本地/直连通道的额外重试次数，默认 1；只重试连接类错误与 429/5xx，超时不重试；单通道最坏耗时约 2×`SCRAPE_TIMEOUT` |
+| `JIM_SEARCH_SCRAPE_RETRIES` | 本地/直连通道的额外重试次数，默认 1；重试连接类错误与 5xx，429 固定等 1s 且最多重试一次，超时不重试；单通道最坏耗时约 2×`SCRAPE_TIMEOUT` |
 | `JIM_SEARCH_AUTH_TOKEN` | 访问 `/search` `/scrape` `/mcp` 的 Bearer token；为空则关闭鉴权 |
 
 ## 停止

@@ -221,3 +221,44 @@ def test_get_retries_proxy_error(monkeypatch):
 
     assert len(calls) == 2
     assert resp.status_code == 200
+
+
+def test_get_retries_429_once_after_one_second(monkeypatch):
+    sleeps = []
+    calls = []
+
+    def fake_sleep(seconds):
+        sleeps.append(seconds)
+
+    def fake_get(url, **kwargs):
+        calls.append(url)
+        return FakeResp(status_code=429, content=b"slow down")
+
+    monkeypatch.setattr(http_client.time, "sleep", fake_sleep)
+    monkeypatch.setattr(http_client.curl_requests, "get", fake_get)
+    monkeypatch.setattr(config, "SCRAPE_RETRIES", 3)
+
+    resp = http_client.get("https://a.com/post")
+
+    assert resp.status_code == 429
+    assert len(calls) == 2
+    assert sleeps == [1.0]
+
+
+def test_get_does_not_retry_429_when_retries_disabled(monkeypatch):
+    sleeps = []
+    calls = []
+
+    def fake_get(url, **kwargs):
+        calls.append(url)
+        return FakeResp(status_code=429, content=b"slow down")
+
+    monkeypatch.setattr(http_client.time, "sleep", lambda s: sleeps.append(s))
+    monkeypatch.setattr(http_client.curl_requests, "get", fake_get)
+    monkeypatch.setattr(config, "SCRAPE_RETRIES", 0)
+
+    resp = http_client.get("https://a.com/post")
+
+    assert resp.status_code == 429
+    assert len(calls) == 1
+    assert sleeps == []
