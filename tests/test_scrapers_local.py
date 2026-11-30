@@ -3,24 +3,31 @@ from src.scrapers import local as local_scraper
 
 
 class FakeResp:
-    def __init__(self, text: str, url: str):
+    def __init__(self, text: str, url: str, content_type: str = "text/html; charset=utf-8"):
         self.text = text
         self.content = text.encode("utf-8")
         self.encoding = "utf-8"
         self.status_code = 200
         self.url = url
+        self.headers = {"content-type": content_type}
 
     def raise_for_status(self):
         pass
 
 
-def _patch(monkeypatch, html="<html><main>article</main></html>", extracted=None, resp_url=None):
+def _patch(
+    monkeypatch,
+    html="<html><main>article</main></html>",
+    extracted=None,
+    resp_url=None,
+    content_type="text/html; charset=utf-8",
+):
     captured = {}
 
     def fake_get(url, **kwargs):
         captured["url"] = url
         captured.update(kwargs)
-        return FakeResp(html, resp_url or url)
+        return FakeResp(html, resp_url or url, content_type=content_type)
 
     def fake_extract(content, **kwargs):
         captured["content"] = content
@@ -116,3 +123,77 @@ def test_local_reports_extraction_failure(monkeypatch, real_local_scrape):
 
     assert result.markdown is None
     assert result.error == "Extraction failed: bad html"
+
+
+def test_local_returns_plain_text_without_extracting(monkeypatch, real_local_scrape):
+    monkeypatch.setattr(local_scraper, "scrape", real_local_scrape)
+    body = "# History\n\n" + "entry " * 100
+    captured = _patch(
+        monkeypatch,
+        html=body,
+        extracted="SHOULD NOT BE USED",
+        content_type="text/plain; charset=utf-8",
+    )
+
+    result = local_scraper.scrape("https://raw.githubusercontent.com/a/b/main/history.md")
+
+    assert result.source == "local"
+    assert result.markdown == body.strip()
+    # 纯文本不经过 trafilatura
+    assert "content" not in captured
+
+
+def test_local_returns_json_even_when_short(monkeypatch, real_local_scrape):
+    monkeypatch.setattr(local_scraper, "scrape", real_local_scrape)
+    body = '{"ok": true}'
+    _patch(monkeypatch, html=body, content_type="application/json")
+
+    result = local_scraper.scrape("https://api.example.com/status")
+
+    assert result.markdown == body
+    assert result.error is None
+
+
+def test_local_uses_url_extension_when_content_type_missing(monkeypatch, real_local_scrape):
+    monkeypatch.setattr(local_scraper, "scrape", real_local_scrape)
+    body = '{"items": [1, 2, 3]}'
+    _patch(monkeypatch, html=body, content_type="")
+
+    result = local_scraper.scrape("https://example.com/data.json")
+
+    assert result.markdown == body
+
+
+def test_local_ignores_plain_text_extension_for_html_response(monkeypatch, real_local_scrape):
+    monkeypatch.setattr(local_scraper, "scrape", real_local_scrape)
+    captured = _patch(
+        monkeypatch,
+        html="<html><main>article</main></html>",
+        extracted="extracted body " * 30,
+        content_type="text/html; charset=utf-8",
+    )
+
+    result = local_scraper.scrape("https://example.com/readme.md")
+
+    assert result.markdown == ("extracted body " * 30).strip()
+    assert "content" in captured
+
+
+def test_local_rejects_empty_plain_text(monkeypatch, real_local_scrape):
+    monkeypatch.setattr(local_scraper, "scrape", real_local_scrape)
+    _patch(monkeypatch, html="   \n", content_type="text/plain")
+
+    result = local_scraper.scrape("https://example.com/empty.txt")
+
+    assert result.markdown is None
+    assert result.error == "Empty body"
+
+
+def test_local_rejects_blocked_plain_text(monkeypatch, real_local_scrape):
+    monkeypatch.setattr(local_scraper, "scrape", real_local_scrape)
+    _patch(monkeypatch, html="环境异常，完成验证后即可继续访问", content_type="text/plain")
+
+    result = local_scraper.scrape("https://example.com/blocked.txt")
+
+    assert result.markdown is None
+    assert result.error == "Blocked by anti-scraping page"

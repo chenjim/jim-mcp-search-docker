@@ -19,6 +19,45 @@ from src.scrapers import direct as direct_scraper
 
 logger = logging.getLogger(__name__)
 
+# 这些不是 HTML，trafilatura 抽不出正文；直接返回原文，别为了一个 .md 文件
+# 再走一遍 jina / 付费通道。类型缺失时用扩展名兜底（raw.githubusercontent 等）。
+_TEXT_CONTENT_TYPES = {
+    "text/plain",
+    "text/markdown",
+    "text/x-markdown",
+    "text/csv",
+    "text/xml",
+    "text/yaml",
+    "application/json",
+    "application/xml",
+    "application/yaml",
+}
+_TEXT_TYPE_SUFFIXES = ("+json", "+xml")
+_TEXT_URL_EXTENSIONS = (
+    ".md",
+    ".markdown",
+    ".txt",
+    ".json",
+    ".jsonl",
+    ".yaml",
+    ".yml",
+    ".xml",
+    ".csv",
+)
+_OPAQUE_CONTENT_TYPES = ("", "application/octet-stream", "binary/octet-stream")
+
+
+def _is_plain_text(resp) -> bool:
+    """响应是不是可直接当正文的纯文本（而非 HTML）。"""
+    headers = getattr(resp, "headers", None) or {}
+    ctype = (headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+    if ctype in _TEXT_CONTENT_TYPES or ctype.endswith(_TEXT_TYPE_SUFFIXES):
+        return True
+    if ctype not in _OPAQUE_CONTENT_TYPES:
+        return False
+    path = urlparse(getattr(resp, "url", "") or "").path.lower()
+    return path.endswith(_TEXT_URL_EXTENSIONS)
+
 
 def scrape(url: str, cookie: str = "", referer: str = "") -> ScrapeResult:
     """Fetch ``url`` and extract the main article as markdown."""
@@ -47,6 +86,17 @@ def scrape(url: str, cookie: str = "", referer: str = "") -> ScrapeResult:
             source="local",
             error=f"Redirected to login/visitor wall ({host}); cookie likely expired",
         )
+
+    if _is_plain_text(resp):
+        text = page_text.strip().lstrip("\ufeff")
+        if direct_scraper.looks_blocked(text):
+            return ScrapeResult(
+                markdown=None, source="local", error="Blocked by anti-scraping page"
+            )
+        if not text:
+            return ScrapeResult(markdown=None, source="local", error="Empty body")
+        logger.info("Local returned %d chars of plain text from %s", len(text), url)
+        return ScrapeResult(markdown=text, source="local")
 
     try:
         markdown = trafilatura.extract(

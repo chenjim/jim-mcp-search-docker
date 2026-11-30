@@ -158,7 +158,7 @@ def test_scrape_one_falls_back_to_direct(monkeypatch):
 
 
 def test_scrape_urls_isolates_single_failure(monkeypatch):
-    def fake_scrape(url, max_chars=None):
+    def fake_scrape(url, max_chars=None, attempts=None):
         if url.endswith("boom"):
             raise RuntimeError("kaboom")
         return ScrapeResult(markdown="ok", source="jina")
@@ -172,7 +172,7 @@ def test_scrape_urls_isolates_single_failure(monkeypatch):
 
 
 def test_scrape_urls_empty_returns_empty(monkeypatch):
-    monkeypatch.setattr(service, "scrape_one", lambda url, max_chars=None: ScrapeResult())
+    monkeypatch.setattr(service, "scrape_one", lambda url, max_chars=None, attempts=None: ScrapeResult())
     out = service.scrape_urls([])
     assert out["results"] == []
     assert out["metadata"] == {"scraped_count": 0, "failed_count": 0}
@@ -180,7 +180,7 @@ def test_scrape_urls_empty_returns_empty(monkeypatch):
 
 def test_scrape_urls_caps_url_count(monkeypatch):
     monkeypatch.setattr(
-        service, "scrape_one", lambda url, max_chars=None: ScrapeResult(markdown="x", source="jina")
+        service, "scrape_one", lambda url, max_chars=None, attempts=None: ScrapeResult(markdown="x", source="jina")
     )
     urls = [f"https://e.com/{i}" for i in range(service.MAX_SCRAPE_URLS + 5)]
     out = service.scrape_urls(urls)
@@ -195,7 +195,7 @@ def test_search_clamps_top(monkeypatch):
 
 
 def test_scrape_urls_aggregates_and_preserves_order(monkeypatch):
-    def fake_scrape(url, max_chars=None):
+    def fake_scrape(url, max_chars=None, attempts=None):
         if url.endswith("bad"):
             return ScrapeResult(markdown=None, source="firecrawl", error="failed")
         return ScrapeResult(markdown=f"content:{url}", source="jina")
@@ -470,7 +470,9 @@ def test_scrape_urls_records_each_url(monkeypatch):
     )
     monkeypatch.setattr(
         service, "scrape_one",
-        lambda url, max_chars=None: ScrapeResult(markdown="x" * 10, source="jina"),
+        lambda url, max_chars=None, attempts=None: ScrapeResult(
+            markdown="x" * 10, source="jina"
+        ),
     )
 
     service.scrape_urls(["https://a.com"])
@@ -500,3 +502,70 @@ def test_search_response_metadata_contains_route(monkeypatch):
     monkeypatch.setattr(service, "_provider_chain", lambda query=None: [_provider("brave", results)])
     out = service.search("PostgreSQL 18 release notes")
     assert out["metadata"]["route"] == "en_docs"
+
+
+def test_scrape_one_records_each_channel_attempt(monkeypatch):
+    monkeypatch.setattr(
+        service.local_scraper, "scrape",
+        lambda url, **kwargs: ScrapeResult(
+            markdown=None, source="local", error="Content too short (0 chars)"
+        ),
+    )
+    monkeypatch.setattr(
+        service.jina_scraper, "scrape",
+        lambda url: ScrapeResult(markdown="jina body", source="jina"),
+    )
+
+    attempts = []
+    result = service.scrape_one("https://a.com", attempts=attempts)
+
+    assert result.source == "jina"
+    assert [a["provider"] for a in attempts] == ["local", "jina"]
+    assert attempts[0]["ok"] is False
+    assert "Content too short" in attempts[0]["error"]
+    assert attempts[1]["ok"] is True
+    assert attempts[1]["chars"] == len("jina body")
+    assert "error" not in attempts[1]
+
+
+def test_scrape_one_marks_blocked_attempt(monkeypatch):
+    monkeypatch.setattr(
+        service.jina_scraper, "scrape",
+        lambda url: ScrapeResult(markdown="环境异常", source="jina"),
+    )
+    monkeypatch.setattr(
+        service.firecrawl_scraper, "scrape",
+        lambda url: ScrapeResult(markdown="fc content", source="firecrawl"),
+    )
+
+    attempts = []
+    result = service.scrape_one("https://a.com", attempts=attempts)
+
+    assert result.source == "firecrawl"
+    by_provider = {a["provider"]: a for a in attempts}
+    assert by_provider["jina"]["blocked"] is True
+    assert by_provider["jina"]["ok"] is False
+    assert by_provider["firecrawl"]["ok"] is True
+
+
+def test_safe_scrape_records_attempts(monkeypatch):
+    captured = []
+    monkeypatch.setattr(
+        service.recorder, "record", lambda kind, payload: captured.append((kind, payload))
+    )
+    monkeypatch.setattr(
+        service.local_scraper, "scrape",
+        lambda url, **kwargs: ScrapeResult(
+            markdown=None, source="local", error="Content too short (0 chars)"
+        ),
+    )
+    monkeypatch.setattr(
+        service.jina_scraper, "scrape",
+        lambda url: ScrapeResult(markdown="jina body", source="jina"),
+    )
+
+    service._safe_scrape_one("https://a.com", None)
+
+    entry = captured[0][1]
+    assert [a["provider"] for a in entry["attempts"]] == ["local", "jina"]
+    assert entry["attempts"][1]["ok"] is True

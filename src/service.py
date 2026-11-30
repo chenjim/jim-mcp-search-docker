@@ -9,6 +9,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, time as dtime, timedelta
+from functools import partial
 from typing import List, Optional
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
@@ -343,7 +344,40 @@ def _finish(result: ScrapeResult, max_chars: Optional[int]) -> ScrapeResult:
     return result
 
 
-def scrape_one(url: str, max_chars: Optional[int] = None) -> ScrapeResult:
+def _run_channel(name: str, call, attempts: List[dict]):
+    """Run one scrape channel, append its attempt record, return (result, ok).
+
+    记录每个通道而不只是最终命中源：没有这张表，就无法回答「local 占比
+    涨了多少、jina 是不是又被白烧一次」。
+    """
+    started = time.monotonic()
+    try:
+        result = call()
+    except Exception as exc:
+        logger.warning("Scraper %s raised: %s", name, exc)
+        result = ScrapeResult(markdown=None, source=name, error=str(exc))
+
+    blocked = bool(result.markdown) and _is_blocked(result.markdown)
+    ok = bool(result.markdown) and not blocked
+    attempt = {
+        "provider": name,
+        "ms": int((time.monotonic() - started) * 1000),
+        "chars": len(result.markdown or ""),
+        "ok": ok,
+    }
+    if blocked:
+        attempt["blocked"] = True
+    if result.error:
+        attempt["error"] = result.error
+    attempts.append(attempt)
+    return result, ok
+
+
+def scrape_one(
+    url: str,
+    max_chars: Optional[int] = None,
+    attempts: Optional[List[dict]] = None,
+) -> ScrapeResult:
     """Scrape a single URL.
 
     通道选择：
@@ -355,9 +389,17 @@ def scrape_one(url: str, max_chars: Optional[int] = None) -> ScrapeResult:
     - 非 cookie 域名最后还有 direct 整页兜底
 
     反爬/占位页内容（短壳页命中特征词）会被判失败并继续 fallback。
+
+    ``attempts`` 传入一个列表时，每个通道的 provider/ms/chars/ok/error 会追加
+    进去，供 ``_safe_scrape_one`` 写进 JSONL；不传则只返回结果。
     """
+    attempts = [] if attempts is None else attempts
+
     if _is_wechat(url):
-        return _finish(direct_scraper.scrape(url), max_chars)
+        result, _ = _run_channel(
+            "direct", lambda: direct_scraper.scrape(url), attempts
+        )
+        return _finish(result, max_chars)
 
     jina_only = cookies.matches_domain(url, config.JINA_ONLY_DOMAINS)
     cookie_name = "" if jina_only else cookies.cookie_name_for(url, config.COOKIE_MAP)
@@ -369,37 +411,53 @@ def scrape_one(url: str, max_chars: Optional[int] = None) -> ScrapeResult:
         referer = cookies.referer_for(url)
         # trafilatura 只擅长文章页；论坛/列表页抽不出正文时退回旧的整页去标签，
         # 避免 cookie 通道在非文章页上直接白丢，落到 jina 烧额度。
-        for scraper in (local_scraper, direct_scraper):
-            result = scraper.scrape(url, cookie=cookie, referer=referer)
-            if result.markdown and not _is_blocked(result.markdown):
+        for name, scraper in (("local", local_scraper), ("direct", direct_scraper)):
+            result, ok = _run_channel(
+                name,
+                partial(scraper.scrape, url, cookie=cookie, referer=referer),
+                attempts,
+            )
+            if ok:
                 return _finish(result, max_chars)
-            logger.info("Cookie %s scrape missed for %s: %s", result.source, url, result.error)
+            logger.info("Cookie %s scrape missed for %s: %s", name, url, result.error)
     elif not jina_only:
-        result = local_scraper.scrape(url)
-        if result.markdown and not _is_blocked(result.markdown):
+        result, ok = _run_channel(
+            "local", lambda: local_scraper.scrape(url), attempts
+        )
+        if ok:
             return _finish(result, max_chars)
         logger.info("Local scrape missed for %s: %s", url, result.error)
 
-    for scraper in (jina_scraper, deepseek_scraper, parallel_scraper, firecrawl_scraper):
+    for name, scraper in (
+        ("jina", jina_scraper),
+        ("deepseek", deepseek_scraper),
+        ("parallel", parallel_scraper),
+        ("firecrawl", firecrawl_scraper),
+    ):
         if scraper is parallel_scraper:
-            result = scraper.scrape(url, max_chars=max_chars)
+            call = partial(scraper.scrape, url, max_chars=max_chars)
         else:
-            result = scraper.scrape(url)
-        if result.markdown and not _is_blocked(result.markdown):
+            call = partial(scraper.scrape, url)
+        result, ok = _run_channel(name, call, attempts)
+        if ok:
             return _finish(result, max_chars)
-        logger.info("Scraper %s skipped for %s: %s", result.source, url, result.error)
+        logger.info("Scraper %s skipped for %s: %s", name, url, result.error)
 
     if jina_only or cheap_tried:
         reason = "jina-only domain, direct skipped" if jina_only else "cookie channels already tried"
         return ScrapeResult(markdown=None, source="", error=f"All channels failed ({reason})")
-    return _finish(direct_scraper.scrape(url), max_chars)
+    result, _ = _run_channel(
+        "direct", lambda: direct_scraper.scrape(url), attempts
+    )
+    return _finish(result, max_chars)
 
 
 def _safe_scrape_one(url: str, max_chars: Optional[int]) -> ScrapeResult:
     """Wrap scrape_one so a single failure can't abort the whole batch."""
     started = time.monotonic()
+    attempts: List[dict] = []
     try:
-        result = scrape_one(url, max_chars)
+        result = scrape_one(url, max_chars, attempts)
     except Exception as exc:
         logger.warning("Scrape raised for %s: %s", url, exc)
         result = ScrapeResult(markdown=None, source="", error=str(exc))
@@ -413,6 +471,7 @@ def _safe_scrape_one(url: str, max_chars: Optional[int]) -> ScrapeResult:
             "source": result.source or None,
             "chars": len(result.markdown or ""),
             "elapsed_ms": int((time.monotonic() - started) * 1000),
+            "attempts": attempts,
             "error": result.error,
         },
     )

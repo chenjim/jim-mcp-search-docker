@@ -40,7 +40,7 @@ DuckDuckGo 始终最后兜底（除非在显式列表中点名）。`random` / `
 本地正文抽取（curl_cffi 的 Chrome TLS 指纹 + 最多 1 次重试，trafilatura 直接丢 header/footer/nav）→ jina.ai → DeepSeek Fetch → Parallel Extract → Firecrawl scrape → direct
 ```
 
-（命中 cookie 的域名先走带 Cookie 的本地抽取，抽不出正文时退回带 Cookie 的直连；微信走 direct 专用；`JINA_ONLY_DOMAINS` 优先命中，跳过本地抽取与 direct。本地抽取为空/过短/反爬时自动落到 jina，覆盖率不变。）
+（命中 cookie 的域名先走带 Cookie 的本地抽取，抽不出正文时退回带 Cookie 的直连；微信走 direct 专用；`JINA_ONLY_DOMAINS` 优先命中，跳过本地抽取与 direct。本地抽取为空/过短/反爬时自动落到 jina，覆盖率不变。响应是纯文本/JSON/XML（如 `.md`、`.txt`、API JSON）时不做 HTML 抽取，直接返回原文，不再消耗 jina 额度。）
 
 搜索与抓取是**分离**的：`/search` 只返回标题/URL/摘要，`/scrape` 按需抓取正文。
 
@@ -59,7 +59,9 @@ DuckDuckGo 始终最后兜底（除非在显式列表中点名）。`random` / `
 - `search-YYYYMMDD.jsonl`：`query`、`top`、`freshness`、路由名 `route`、计划链路 `chain_planned`、
   每个源的尝试（`provider` / `ms` / `count` / `error`）、最终 `chain_used`、
   `elapsed_ms`、完整结果（`rank` / `title` / `url` / `snippet`）。
-- `scrape-YYYYMMDD.jsonl`：`url`、`status`、`source`、`chars`、`elapsed_ms`、`error`。
+- `scrape-YYYYMMDD.jsonl`：`url`、`status`、`source`、`chars`、`elapsed_ms`、
+  `attempts`（每个通道的 `provider` / `ms` / `chars` / `ok`，失败带 `error`，
+  反爬页带 `blocked`）、`error`。
 
 关闭：把 `JIM_SEARCH_LOG_DIR` 设为空。日志含查询词，按需清理。
 
